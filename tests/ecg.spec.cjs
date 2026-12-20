@@ -124,7 +124,8 @@ test('Emulated touch on ruler',async({page})=>{
       const p=e.createSVGPoint();
       p.x=x;
       p.y=60;
-      return p.matrixTransform(e.getScreenCTM()).toJSON();
+      const q = p.matrixTransform(e.getScreenCTM());
+return {x: q.x, y: q.y};
     },x);
     await page.touchscreen.tap(p.x,p.y);
   }
