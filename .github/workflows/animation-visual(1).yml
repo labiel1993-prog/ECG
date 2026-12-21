@@ -1,0 +1,69 @@
+name: ECG animation visual review
+on:
+  push:
+    branches: ['review/animation-visual-992']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: Capture frames
+        run: |
+          node <<'JS'
+          const {chromium}=require('playwright');
+          const fs=require('node:fs');
+          const http=require('node:http');
+          const crypto=require('node:crypto');
+          (async()=>{
+            const html=fs.readFileSync('ECG_Trainer_v9_9_2_review80.html');
+            fs.mkdirSync('frames',{recursive:true});
+            const report={sha256:crypto.createHash('sha256').update(html).digest('hex'),frames:[],errors:[]};
+            const server=http.createServer((q,r)=>{r.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});r.end(html)});
+            await new Promise(r=>server.listen(0,'127.0.0.1',r));
+            let browser;
+            try {
+              browser=await chromium.launch();
+              const page=await browser.newPage({viewport:{width:1440,height:1100},deviceScaleFactor:1});
+              page.on('pageerror',e=>report.errors.push(e.message));
+              await page.goto(`http://127.0.0.1:${server.address().port}/`);
+              await page.locator('#basicOpen9').click();
+              await page.locator('[data-view="theory"]').first().click();
+              const items=await page.locator('[data-anim72]').evaluateAll(es=>es.map(e=>({id:e.dataset.anim72,chapter:+e.closest('.chapter').id.slice(7)})));
+              if(items.length!==20||new Set(items.map(a=>a.id)).size!==20)throw Error('Expected exactly 20 animations');
+              for(const a of items){
+                await page.evaluate(i=>showPage82(i,false),a.chapter);
+                const card=page.locator(`#chapter${a.chapter} [data-anim72="${a.id}"]`);
+                await card.waitFor({state:'visible'});
+                for(let i=0;i<=90;i++){
+                  const t=i/20;
+                  const state=await card.evaluate((el,t)=>{
+                    const c=byId(el.dataset.anim72);
+                    frame72({el,c,ev:events(c,anim72Duration),lead:c.leads?.[0]||'II'},t);
+                    return Object.fromEntries(['clock','phase','electric','mechanical','ecgstate'].map(k=>[k,el.querySelector('[data-'+k+']').textContent]));
+                  },t);
+                  const file=`frames/${a.id}-${String(i).padStart(3,'0')}.png`;
+                  await card.screenshot({path:file,timeout:15000});
+                  report.frames.push({id:a.id,t,file,...state});
+                }
+              }
+              if(report.errors.length)throw Error('Browser errors');
+            } finally {
+              fs.writeFileSync('frames/report.json',JSON.stringify(report,null,2));
+              if(browser)await browser.close();
+              server.close();
+            }
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecg-animation-frames
+          path: frames/
